@@ -6,13 +6,21 @@ description: >
   PCR fragments will recombine into a plasmid, find the HR (homology) arms at each
   junction, get the assembled product size, run an around-the-horn self-HR
   mutagenesis check (point mutation / insertion / deletion), or compute primer Tm
-  and annealing temperature for HR cloning.
+  and annealing temperature for HR cloning. Also use it to DESIGN HR primers for
+  subcloning a gene (full length or domain truncations) into tagged vectors, and
+  to emit the predicted product plasmids as SnapGene .dna files with the cloning
+  primers annotated.
 ---
 
 # hr-clone-validate skill
 
-A command-line tool (`hr_clone_validate.py`) that simulates HR cloning from
-SnapGene `.dna` templates and primer sequences.
+Three pieces:
+
+| file | purpose |
+|---|---|
+| `hr_clone_validate.py` | simulate an HR assembly from `.dna` templates + primer sequences |
+| `snapgene_writer.py` | **write** the predicted product as a `.dna` file (features + primers) |
+| `audit_dna.py` | re-read a written `.dna` and prove every feature/primer sits where it claims |
 
 ## When to use
 
@@ -26,11 +34,16 @@ Invoke this skill when the user asks to:
   divergent primer pair — and classify the edit (substitution / insertion /
   deletion);
 - get **whole-primer Tm** and a **recommended annealing temperature** for HR
-  cloning primers.
+  cloning primers;
+- **design** the primers in the first place — subclone a CDS (full length, domain
+  truncations, a deletion series) into one or more tagged vectors;
+- hand back the **predicted product plasmids** as `.dna` files.
 
 ## Prerequisites
 
-- Python 3.8+, `snapgene_reader`, `biopython` (`pip install -r requirements.txt`).
+- Python 3.8+, `snapgene_reader`, `biopython`, `xmltodict`
+  (`pip install -r requirements.txt`). Note `biopython` ≥1.80 removed
+  `Bio.SeqUtils.GC` in favour of `gc_fraction`; compute GC inline if you hit that.
 - The templates as SnapGene `.dna` files (paths can be relative, e.g. `../foo.dna`).
 - The primer sequences (5′→3′). Case-insensitive; lowercase tails are fine.
 
@@ -93,6 +106,114 @@ change the exit code — read the junction table.
    circular template). On failure it prints the best overlap per junction so you
    can see which arm is too short. An arm longer than `--max-arm` is tagged
    `<<< OVER SPEC` with a warning block.
+
+## Designing a primer set (not just checking one)
+
+When the user asks you to *design* primers for subcloning, work in this order.
+
+**1. Read both ends of every vector before choosing anything.** Dump each
+template's features, then translate the region you intend to replace. Establish:
+where the ATG is, which tag is N- vs C-terminal, the exact linker sequence, and
+where the stop codon lives. Construct names lie; the sequence does not.
+
+**2. Cut the backbone so the stop codon stays in the vector.** For an
+N-terminally tagged vector, linearise *at* the stop codon of the CDS you are
+removing rather than after it. The stop then falls inside the downstream 15–20 bp
+homology arm, so every insert reverse primer inherits a stop for free and you
+never spend primer bases on one. For a C-terminal tag there is no stop to keep —
+the insert must stay in frame into the linker.
+
+**3. Check the frame arithmetic explicitly.** `(junction - ATG)` must be divisible
+by 3 on the vector side, and the insert length must be divisible by 3. Assert it
+in code; do not eyeball it.
+
+**4. Watch for a missing initiator Met.** Many tagged source clones omit Met1
+(the CDS is a fusion, so it starts at residue 2). That is correct for an
+N-terminal tag — and *deliberately* so, since re-adding the ATG creates an
+internal start codon that can express untagged protein. For a C-terminal tag the
+insert is at the N-terminus and the forward primer must supply `ATG`. Say which
+you did and why.
+
+**5. Put all homology on the insert primers.** Keep the backbone primers fully
+templated. One backbone primer pair then serves *every* construct made in that
+vector, and the insert primers carry the 15–20 bp arms. For a truncation series
+this collapses enormously: if all forward primers share one vector arm and all
+reverse primers share another, `N` forwards × `M` reverses generate the whole
+matrix. State the matrix in the hand-off.
+
+**6. Size the annealing region by Tm, not by length.** Grow the templated 3′
+portion until Tm ≥ ~59–60 °C, preferring a 3′ G/C clamp, and cap the whole oligo
+at 60 nt so standard desalted synthesis works. AT-rich boundaries may need
+35–40 nt; that is fine. Keep a single Ta that works for every reaction
+(lowest annealing-region Tm − 5 °C) so the user runs one PCR program.
+
+> The Ta that `hr_clone_validate.py` prints for an insert fragment is based on the
+> **whole** primer including the HR tail, which is only correct from cycle 3
+> onward. Quote a Ta derived from the **annealing region** instead.
+
+**7. Pick arm length adaptively within 15–20 bp.** Choose the shortest length
+that clears the reaction temperature comfortably (see the Tm guidance below).
+
+## Delivering the product `.dna` files
+
+`snapgene_reader` only reads. Use `snapgene_writer.write_dna()` to emit the
+assembled plasmid. Build the product so its origin matches the parent vector's
+(`vector[:cutR] + insert + vector[cutF:]`) — the map then reads like the parent.
+Carry vector features across with the right offset, drop any feature spanning the
+excised region, and add the insert plus the whole fusion ORF.
+
+```python
+import sys; sys.path.insert(0, "<skill dir>")
+from snapgene_writer import write_dna
+write_dna(path, product, features, topology="circular",
+          description=..., primers=primers)   # 0-based, end-exclusive throughout
+```
+
+Annotating the four cloning primers on the product is worth doing. Note that on
+the *finished* plasmid a primer matches over its **whole** length — the 5′ HR tail
+is non-templated only against the original PCR template — so each binding site is
+fully hybridised, which looks different from a primer annotated on a pre-cloning
+template.
+
+### The one-base trap
+
+SnapGene uses **different coordinate conventions in different blocks**:
+
+| block | XML | python slice |
+|---|---|---|
+| Features | `Segment range="a-b"` | `seq[a-1 : b]` — **1-based** start |
+| Primers | `location="lo-hi"`, `hybridizedRange` | `seq[lo : hi+1]` — **0-based** start |
+
+Applying the feature convention to the primer block shifts every primer **+1 nt**.
+SnapGene will not complain — it recomputes binding sites on open, so the file
+looks fine while the stored coordinates are wrong. `snapgene_writer.py` handles
+both conversions; pass plain 0-based/end-exclusive coordinates and never hand-roll
+the arithmetic.
+
+### Verify, and do not verify circularly
+
+```bash
+python audit_dna.py "constructs/*.dna"              # placement audit
+python audit_dna.py --convention genuine_file.dna   # re-derive the conventions
+```
+
+A checker that reuses the writer's own convention proves nothing — it will pass a
+file that is uniformly off by one. The ladder that actually works:
+
+1. `hr_clone_validate.py` on every construct — all junctions 15–20 bp, no OVER SPEC.
+2. Re-simulate PCR **from the primer strings alone**, assemble by overlap, and
+   compare base-for-base with the written file.
+3. Translate each fusion ORF and check the insert against the UniProt reference
+   (`rest.uniprot.org/uniprotkb/<acc>.json`).
+4. Re-parse each `.dna` with two independent readers (`snapgene_reader` **and**
+   `Bio.SeqIO.parse(f, "snapgene")`).
+5. `audit_dna.py` — and derive the convention from *genuine* SnapGene files, not
+   from your own output.
+
+Also write a `.gb` alongside each `.dna` as a format-independent fallback, and say
+plainly whether the files were ever opened in SnapGene itself. (SnapGene's
+`--convert` CLI is non-functional in some builds — it exits 0 and writes nothing,
+even for genuine files — so a failed conversion does not indicate a bad file.)
 
 ## Guidance for the agent
 

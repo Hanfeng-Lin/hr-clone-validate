@@ -189,6 +189,45 @@ Mutagenesis:
 
 ---
 
+## Writing and auditing product files
+
+Two companion modules turn a validated design into deliverable plasmid files.
+
+`snapgene_writer.py` — write a predicted construct as a SnapGene `.dna`, with
+features and the cloning primers annotated:
+
+```python
+from snapgene_writer import write_dna
+write_dna("product.dna", seq, features, topology="circular",
+          description="...", primers=primers)
+```
+
+Features and primers both take plain python **0-based, end-exclusive**
+coordinates. The module converts them, because SnapGene stores the two blocks
+with *different* conventions:
+
+| block | XML | python slice |
+|---|---|---|
+| Features | `Segment range="a-b"` | `seq[a-1 : b]` — 1-based start |
+| Primers | `location="lo-hi"` | `seq[lo : hi+1]` — 0-based start |
+
+Mixing them up shifts every primer by one base, and **SnapGene will not tell
+you** — it recomputes binding sites when the file opens, so the map looks right
+while the stored coordinates are wrong.
+
+`audit_dna.py` — catch exactly that, by decoding the raw blocks independently:
+
+```bash
+python audit_dna.py "constructs/*.dna"              # placement audit
+python audit_dna.py --convention genuine_file.dna   # re-derive the conventions
+```
+
+Run the audit against conventions derived from *genuine* SnapGene files, never
+from your own output — a checker that shares the writer's convention will happily
+pass a file that is uniformly off by one.
+
+---
+
 ## License
 
 MIT (see `LICENSE`), unless your lab specifies otherwise.
