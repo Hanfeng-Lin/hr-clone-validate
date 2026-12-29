@@ -123,8 +123,20 @@ def snapgene_tm(seq):
     Primers panel shows instead of introducing a second convention in one file.
 
     Nearest-neighbour, Allawi & SantaLucia 1997 table, 50 mM Na+, 250 nM primer,
-    saltcorr=5. Calibrated against 18 perfectly matched primers in genuine
-    SnapGene files: 16/18 within 1 C, mean |error| 1.3 C.
+    saltcorr=5. The table is not a guess: the 16 dH values sit in SnapGene.exe
+    (x64 native Qt, so no decompiler needed to read them) as a 4x4 grid, rows
+    GCAT, cols ACGT, stride 3 doubles -- an exact 16/16 match to Allawi97. dS is
+    not stored; dG37 is, and 310.15 appears once, so dS is derived.
+
+    ACCURACY, measured against Tm values SnapGene itself computed (primers added
+    through its UI, so they carry dateAdded):
+      * perfectly matched primer, 18-60 nt : MAE 0.62 C, bias -0.23 (n=29). Good.
+      * primer with ONE mismatch           : MAE 3.7 C, bias +2.8 (n=73). It
+        OVER-estimates, because concatenating the hybridized segments ignores
+        that the duplex is broken. No simple model tried (longest segment,
+        fixed or per-base penalty) got below MAE 2.6, so this is not solved --
+        for a mutagenic primer treat the number as +/-4 C, or let SnapGene
+        compute it by importing the primers from a list (see SKILL.md).
 
     Pass it the HYBRIDIZED bases (annealedBases), not the whole primer: SnapGene
     computes Tm on the duplex, so unpaired bases of a mutagenic primer are

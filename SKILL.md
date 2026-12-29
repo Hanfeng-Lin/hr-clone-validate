@@ -210,6 +210,21 @@ So write the Tm, and write it in SnapGene's convention — `snapgene_tm()`, whic
 what the writer uses when `tm` is not given. Storing a Tm from another convention
 leaves two different numbers for one primer in one file.
 
+#### The reliable way to get SnapGene's own numbers: import a primer list
+
+For a **mutagenic** primer `snapgene_tm()` is only good to about ±4 °C (it
+over-estimates by ~3 °C; see its docstring). If the Tm has to be SnapGene's, do
+not fight the file format — hand SnapGene the primers and let it do the work:
+
+```
+SnapGene -> Primers -> Import Primers from a List...   (tab-separated: name, sequence[, description])
+```
+
+That is how a primer acquires a `dateAdded` attribute, and such primers carry Tm
+and binding sites SnapGene computed itself. The two-column TSV this skill emits
+is already in that format. Writing the primers into the `.dna` and importing the
+list are not exclusive — the import updates them in place.
+
 ### Storing a MUTAGENIC primer (one that does not fully match the plasmid)
 
 A cloning primer annotated on its finished product matches over its whole length,
