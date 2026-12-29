@@ -216,8 +216,17 @@ a lab `.dna`, 496 mismatched binding sites):
 | a run of mismatched bases | `<Component bases="GC"/>` — **no** hybridizedRange |
 | two adjacent mismatches | **one merged** Component (`bases="GC"`), never two 1-base ones |
 | `annealedBases` | the matched bases only — mismatched bases are left out |
-| `location` | still the whole footprint, mismatches included |
+| `location` | the **hybridized span** (`min..max` hybridizedRange), *not* the primer's footprint |
 | a `-` strand primer | components in primer 5'→3' order = **descending** coordinates, bases revcomp'ed |
+
+**`location` is the trap here.** An internally mismatched base is a substitution:
+it still occupies a template coordinate, so the hybridized span happens to equal
+the primer length and the distinction is invisible. Unpaired bases at a
+**terminus** are a dangling tail and fall *outside* `location` — a 35 nt primer
+whose 5' 27 nt do not match has `location` spanning 8 bases, not 35. Get this
+wrong and SnapGene silently rewrites the site when the file is opened. The writer
+derives `location` from the components, so do not pass a footprint and expect it
+to be used.
 
 `audit_dna.py` deliberately skips multi-component sites ("partial / mismatched
 site, not our concern"), so a clean audit does **not** prove a mutagenic primer is

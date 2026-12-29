@@ -131,8 +131,6 @@ def _primers_block(primers):
            'minimumFivePrimeAnnealing="9"/>']
     for i, p in enumerate(primers):
         s = p["seq"].upper()
-        # PRIMER convention: 0-based start, inclusive end
-        loc = "%d-%d" % (p["start"], p["end"] - 1)
         bound = "0" if p["strand"] == "+" else "1"
         xml.append('<Primer recentID="%d" name="%s" sequence="%s" '
                    'description="&lt;html&gt;&lt;body&gt;%s&lt;/body&gt;&lt;/html&gt;" '
@@ -148,6 +146,16 @@ def _primers_block(primers):
         # hybridized component. Verified against genuine SnapGene files.
         comps = p.get("components") or [(p["start"], p["end"] - 1, s)]
         annealed = "".join(cb for clo, _, cb in comps if clo is not None)
+        # `location` is the HYBRIDIZED span, never the primer's full footprint.
+        # An internally mismatched base still occupies a template coordinate, so
+        # there the two coincide; unpaired bases at either TERMINUS are a dangling
+        # tail and fall outside `location`. Deriving it from the components gets
+        # both cases right. (Verified on genuine SnapGene files: location ==
+        # min..max hybridizedRange for every mismatched site.)
+        _h = [(clo, chi) for clo, chi, _ in comps if clo is not None]
+        if not _h:
+            raise ValueError("primer %r has no hybridized component" % p["name"])
+        loc = "%d-%d" % (min(a for a, _ in _h), max(b for _, b in _h))
         for extra in ('', ' simplified="1"'):
             xml.append('<BindingSite%s location="%s" boundStrand="%s" annealedBases="%s" '
                        'meltingTemperature="%d">'
