@@ -190,6 +190,41 @@ looks fine while the stored coordinates are wrong. `snapgene_writer.py` handles
 both conversions; pass plain 0-based/end-exclusive coordinates and never hand-roll
 the arithmetic.
 
+### Storing a MUTAGENIC primer (one that does not fully match the plasmid)
+
+A cloning primer annotated on its finished product matches over its whole length,
+so it is one fully hybridized component. A **site-directed mutagenesis primer
+annotated on the wild-type plasmid does not** — it carries the mutation, so it has
+internal mismatches. Writing it as a single full-length component is a false claim
+about the file, and `audit_dna.py` flags it.
+
+Use the helper; do not hand-roll the component list:
+
+```python
+from snapgene_writer import write_dna, mismatch_components
+comps = mismatch_components(wt_plasmid, start, end, primer_seq, strand)
+primers.append(dict(name="K255A-F", seq=primer_seq, start=start, end=end,
+                    strand=strand, tm=61.6, components=comps))
+```
+
+The conventions it implements were read off genuine SnapGene files (312 primers in
+a lab `.dna`, 496 mismatched binding sites):
+
+| | how SnapGene stores it |
+|---|---|
+| a run of matched bases | `<Component hybridizedRange="lo-hi" bases="..."/>` |
+| a run of mismatched bases | `<Component bases="GC"/>` — **no** hybridizedRange |
+| two adjacent mismatches | **one merged** Component (`bases="GC"`), never two 1-base ones |
+| `annealedBases` | the matched bases only — mismatched bases are left out |
+| `location` | still the whole footprint, mismatches included |
+| a `-` strand primer | components in primer 5'→3' order = **descending** coordinates, bases revcomp'ed |
+
+`audit_dna.py` deliberately skips multi-component sites ("partial / mismatched
+site, not our concern"), so a clean audit does **not** prove a mutagenic primer is
+right. Check those separately: concatenating every component's `bases` must
+rebuild the primer exactly, and each hybridized component must match the template
+at its stated range.
+
 ### Verify, and do not verify circularly
 
 ```bash

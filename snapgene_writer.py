@@ -70,6 +70,54 @@ def _features_block(features):
     return "".join(xml).encode("utf-8")
 
 
+def mismatch_components(template, start, end, primer_seq, strand):
+    """Build the Component list for a primer that does NOT match the template
+    over its whole length -- a mutagenic (site-directed) primer.
+
+    template   : the plasmid sequence the primer is annotated ON (the WILD-TYPE
+                 plasmid, if you are storing mutagenesis primers on it)
+    start, end : 0-based, end-exclusive footprint of the primer on `template`
+    primer_seq : the primer, 5'->3' (so already revcomp'ed for a '-' primer)
+    strand     : '+' or '-'
+
+    Returns [(lo, hi_inclusive, bases), ...] in 5'->3' PRIMER order, ready to pass
+    as the `components` key of a primer dict. A paired run gives (lo, hi, bases);
+    an unpaired run gives (None, None, bases).
+
+    Conventions verified against genuine SnapGene files:
+      * one Component per RUN -- consecutive mismatched bases are merged into a
+        single unpaired Component (`bases="GC"`, never two 1-base Components);
+      * unpaired Components carry no hybridizedRange and are excluded from the
+        BindingSite's annealedBases;
+      * for a '-' primer the components run in primer order, i.e. DESCENDING
+        template coordinates, each with revcomp'ed bases;
+      * `location` still spans the whole footprint, mismatches included.
+    """
+    top = primer_seq if strand == "+" else _rc(primer_seq)
+    if end - start != len(top):
+        raise ValueError("footprint %d-%d does not match primer length %d"
+                         % (start, end, len(top)))
+    out, run, paired = [], None, None
+    for k in range(len(top)):
+        g = start + k
+        hit = template[g].upper() == top[k].upper()
+        if run is not None and hit == paired:
+            run[1], run[2] = g, run[2] + top[k]
+        else:
+            if run is not None:
+                out.append((run[0], run[1], run[2]) if paired else (None, None, run[2]))
+            run, paired = [g, g, top[k]], hit
+    if run is not None:
+        out.append((run[0], run[1], run[2]) if paired else (None, None, run[2]))
+    if strand == "-":
+        out = [(a, b, _rc(c)) for a, b, c in out][::-1]
+    return out
+
+
+def _rc(s):
+    return s.upper()[::-1].translate(str.maketrans("ACGTN", "TGCAN"))
+
+
 def _primers_block(primers):
     """primers: {name, seq, start (0-based), end (exclusive), strand '+'/'-', tm, note}
 
@@ -91,11 +139,25 @@ def _primers_block(primers):
                    'dateAdded="%s">'
                    % (i, _esc(p["name"]), s, _esc(p.get("note", "")),
                       p.get("date", "2025-01-01T12:00:00Z")))
+        # A mutagenic primer does not match its template over its whole length.
+        # Pass components=[(lo, hi_inclusive, bases), ...] in 5'->3' PRIMER order
+        # (so descending template coordinates for a '-' primer). An entry with
+        # lo None is an unpaired base: SnapGene writes it as a bare
+        # <Component bases="X"/> with no hybridizedRange, and leaves it out of
+        # annealedBases. Omit components and the primer is written as one fully
+        # hybridized component. Verified against genuine SnapGene files.
+        comps = p.get("components") or [(p["start"], p["end"] - 1, s)]
+        annealed = "".join(cb for clo, _, cb in comps if clo is not None)
         for extra in ('', ' simplified="1"'):
             xml.append('<BindingSite%s location="%s" boundStrand="%s" annealedBases="%s" '
                        'meltingTemperature="%d">'
-                       % (extra, loc, bound, s, round(p.get("tm", 60))))
-            xml.append('<Component hybridizedRange="%s" bases="%s"/>' % (loc, s))
+                       % (extra, loc, bound, annealed, round(p.get("tm", 60))))
+            for clo, chi, cb in comps:
+                if clo is None:
+                    xml.append('<Component bases="%s"/>' % cb)
+                else:
+                    xml.append('<Component hybridizedRange="%d-%d" bases="%s"/>'
+                               % (clo, chi, cb))
             xml.append('</BindingSite>')
         xml.append('</Primer>')
     xml.append('</Primers>')
