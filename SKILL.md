@@ -185,10 +185,30 @@ SnapGene uses **different coordinate conventions in different blocks**:
 | Primers | `location="lo-hi"`, `hybridizedRange` | `seq[lo : hi+1]` — **0-based** start |
 
 Applying the feature convention to the primer block shifts every primer **+1 nt**.
-SnapGene will not complain — it recomputes binding sites on open, so the file
-looks fine while the stored coordinates are wrong. `snapgene_writer.py` handles
-both conversions; pass plain 0-based/end-exclusive coordinates and never hand-roll
-the arithmetic.
+SnapGene will not complain, and it will not quietly fix it either: see the note
+below on when it recomputes. `snapgene_writer.py` handles both conversions; pass
+plain 0-based/end-exclusive coordinates and never hand-roll the arithmetic.
+
+### What SnapGene stores is authoritative — it does not re-derive on open
+
+**SnapGene recomputes a primer's binding site only when you edit that primer and
+save**, not when the file is opened. Confirmed by the lab: a primer with a wrong
+`location` kept it until the primer itself was touched and the file saved, at
+which point SnapGene rebuilt the site (and turned up three further low-Tm matches
+it had never been told about).
+
+Two consequences, both the opposite of what you might assume:
+
+- A wrong `location`, `hybridizedRange` or Tm **persists and is displayed**. It is
+  not a cache that self-heals — treat the block as the answer, not as a hint.
+- Omitting the `<BindingSite>` block does **not** make SnapGene work the position
+  out for you. The primer sits in the file with no binding site until someone
+  opens it and edits each primer by hand. `binding_site=False` exists for that
+  rare case; it is not the way to avoid committing to a number.
+
+So write the Tm, and write it in SnapGene's convention — `snapgene_tm()`, which is
+what the writer uses when `tm` is not given. Storing a Tm from another convention
+leaves two different numbers for one primer in one file.
 
 ### Storing a MUTAGENIC primer (one that does not fully match the plasmid)
 
@@ -224,9 +244,9 @@ it still occupies a template coordinate, so the hybridized span happens to equal
 the primer length and the distinction is invisible. Unpaired bases at a
 **terminus** are a dangling tail and fall *outside* `location` — a 35 nt primer
 whose 5' 27 nt do not match has `location` spanning 8 bases, not 35. Get this
-wrong and SnapGene silently rewrites the site when the file is opened. The writer
-derives `location` from the components, so do not pass a footprint and expect it
-to be used.
+wrong and the bad span stays in the file, displayed as fact, until someone edits
+that primer in SnapGene and saves. The writer derives `location` from the
+components, so do not pass a footprint and expect it to be used.
 
 `audit_dna.py` deliberately skips multi-component sites ("partial / mismatched
 site, not our concern"), so a clean audit does **not** prove a mutagenic primer is

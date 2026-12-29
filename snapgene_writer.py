@@ -118,6 +118,27 @@ def _rc(s):
     return s.upper()[::-1].translate(str.maketrans("ACGTN", "TGCAN"))
 
 
+def snapgene_tm(seq):
+    """Tm in SnapGene's own convention, so a stored value matches what the
+    Primers panel shows instead of introducing a second convention in one file.
+
+    Nearest-neighbour, Allawi & SantaLucia 1997 table, 50 mM Na+, 250 nM primer,
+    saltcorr=5. Calibrated against 18 perfectly matched primers in genuine
+    SnapGene files: 16/18 within 1 C, mean |error| 1.3 C.
+
+    Pass it the HYBRIDIZED bases (annealedBases), not the whole primer: SnapGene
+    computes Tm on the duplex, so unpaired bases of a mutagenic primer are
+    excluded. Needs biopython; returns None if it is unavailable.
+    """
+    try:
+        from Bio.Seq import Seq
+        from Bio.SeqUtils import MeltingTemp as mt
+    except ImportError:
+        return None
+    return mt.Tm_NN(Seq(seq), nn_table=mt.DNA_NN3, Na=50,
+                    dnac1=250, dnac2=0, saltcorr=5)
+
+
 def _primers_block(primers):
     """primers: {name, seq, start (0-based), end (exclusive), strand '+'/'-', tm, note}
 
@@ -137,6 +158,15 @@ def _primers_block(primers):
                    'dateAdded="%s">'
                    % (i, _esc(p["name"]), s, _esc(p.get("note", "")),
                       p.get("date", "2025-01-01T12:00:00Z")))
+        # binding_site=False stores the primer by sequence alone, with no
+        # position at all. SnapGene does NOT fill that in on open -- it rebuilds
+        # a binding site only when the primer is edited and the file saved -- so
+        # the primer stays unplaced until someone does that by hand, and
+        # snapgene_reader / Biopython show no position either. This is a last
+        # resort, not a way to avoid committing to coordinates.
+        if p.get("binding_site") is False:
+            xml.append('</Primer>')
+            continue
         # A mutagenic primer does not match its template over its whole length.
         # Pass components=[(lo, hi_inclusive, bases), ...] in 5'->3' PRIMER order
         # (so descending template coordinates for a '-' primer). An entry with
@@ -156,10 +186,13 @@ def _primers_block(primers):
         if not _h:
             raise ValueError("primer %r has no hybridized component" % p["name"])
         loc = "%d-%d" % (min(a for a, _ in _h), max(b for _, b in _h))
+        # No tm given: compute it SnapGene's way rather than leave a number from
+        # some other convention in the file. tm=None drops the attribute instead.
+        _tm = p["tm"] if "tm" in p else snapgene_tm(annealed)
+        _tmattr = "" if _tm is None else ' meltingTemperature="%d"' % round(_tm)
         for extra in ('', ' simplified="1"'):
-            xml.append('<BindingSite%s location="%s" boundStrand="%s" annealedBases="%s" '
-                       'meltingTemperature="%d">'
-                       % (extra, loc, bound, annealed, round(p.get("tm", 60))))
+            xml.append('<BindingSite%s location="%s" boundStrand="%s" annealedBases="%s"%s>'
+                       % (extra, loc, bound, annealed, _tmattr))
             for clo, chi, cb in comps:
                 if clo is None:
                     xml.append('<Component bases="%s"/>' % cb)
