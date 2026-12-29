@@ -151,8 +151,18 @@ at 60 nt so standard desalted synthesis works. AT-rich boundaries may need
 > **whole** primer including the HR tail, which is only correct from cycle 3
 > onward. Quote a Ta derived from the **annealing region** instead.
 
+> **This rule does NOT carry over to around-the-horn mutagenesis.** There the 5'
+> "arm" is not a foreign tail — it is the plasmid's own sequence with a few bases
+> changed, so nearly the whole primer anneals from cycle 1. Setting Ta from the 3'
+> portion alone can put it ~5 °C too low. Use the Tm of the full annealed stretch,
+> and run the first reaction as a gradient.
+
 **7. Pick arm length adaptively within 15–20 bp.** Choose the shortest length
 that clears the reaction temperature comfortably (see the Tm guidance below).
+
+**8. Deliver the primers as a TSV, not inside the `.dna`.** `name<TAB>sequence`,
+one row per primer, ready for SnapGene's primer-list import. See the delivery
+section.
 
 ## Delivering the product `.dna` files
 
@@ -165,15 +175,42 @@ excised region, and add the insert plus the whole fusion ORF.
 ```python
 import sys; sys.path.insert(0, "<skill dir>")
 from snapgene_writer import write_dna
-write_dna(path, product, features, topology="circular",
-          description=..., primers=primers)   # 0-based, end-exclusive throughout
+write_dna(path, product, features, topology="circular", description=...)
+# 0-based, end-exclusive throughout
 ```
 
-Annotating the four cloning primers on the product is worth doing. Note that on
-the *finished* plasmid a primer matches over its **whole** length — the 5′ HR tail
-is non-templated only against the original PCR template — so each binding site is
-fully hybridised, which looks different from a primer annotated on a pre-cloning
-template.
+### Do not write the primers into the `.dna`. Emit a TSV.
+
+Write **features** into the `.dna`; deliver the **primers as a two-column TSV**
+and let the user import it:
+
+```
+name<TAB>sequence          # exactly SnapGene's own primer-list format
+```
+```
+SnapGene -> Primers -> Import Primers from a List...
+```
+
+SnapGene then computes the binding sites and the Tm itself, which is the only way
+to get numbers that agree with what the user sees on screen. Do this even when the
+primers are perfectly matched — one route for every primer beats two.
+
+Why not write them in:
+
+- **Nothing you store gets corrected.** SnapGene rebuilds a primer's binding site
+  only when that primer is edited and saved, not on open. A wrong `location`,
+  `hybridizedRange` or Tm persists and is displayed as fact.
+- **The Tm cannot be reproduced for the primers that matter.** `snapgene_tm()`
+  is good to ~0.6 °C on a perfectly matched primer, but a mutagenic primer needs
+  the full nearest-neighbour mismatch treatment, and *tandem* mismatches — which
+  is what an Ala codon swap usually makes — have no parameters in Biopython at
+  all. An imported primer sidesteps the whole problem.
+- A primer that is merely *annotated* is read-only decoration anyway; one that is
+  *imported* lands in the user's primer list, where they can use it.
+
+The writer still takes `primers=` and the format notes below still hold — keep
+them for reading other people's files, for a `.dna` that must stand alone with no
+SnapGene step, and for auditing. They are no longer the default path.
 
 ### The one-base trap
 
@@ -210,20 +247,10 @@ So write the Tm, and write it in SnapGene's convention — `snapgene_tm()`, whic
 what the writer uses when `tm` is not given. Storing a Tm from another convention
 leaves two different numbers for one primer in one file.
 
-#### The reliable way to get SnapGene's own numbers: import a primer list
-
-For a **mutagenic** primer `snapgene_tm()` is only good to about ±4 °C (it
-over-estimates by ~3 °C; see its docstring). If the Tm has to be SnapGene's, do
-not fight the file format — hand SnapGene the primers and let it do the work:
-
-```
-SnapGene -> Primers -> Import Primers from a List...   (tab-separated: name, sequence[, description])
-```
-
-That is how a primer acquires a `dateAdded` attribute, and such primers carry Tm
-and binding sites SnapGene computed itself. The two-column TSV this skill emits
-is already in that format. Writing the primers into the `.dna` and importing the
-list are not exclusive — the import updates them in place.
+A primer added through that import carries a `dateAdded` attribute; one written
+in by a script does not. That is how you tell, in any `.dna`, whether a stored Tm
+is SnapGene's own number or something a tool asserted — worth checking before you
+calibrate anything against a file.
 
 ### Storing a MUTAGENIC primer (one that does not fully match the plasmid)
 
@@ -287,7 +314,11 @@ file that is uniformly off by one. The ladder that actually works:
 4. Re-parse each `.dna` with two independent readers (`snapgene_reader` **and**
    `Bio.SeqIO.parse(f, "snapgene")`).
 5. `audit_dna.py` — and derive the convention from *genuine* SnapGene files, not
-   from your own output.
+   from your own output. Note it deliberately skips multi-component (mismatched)
+   binding sites, so on a file that does carry primers it proves less than it
+   looks; the default TSV route avoids the question.
+6. Check the TSV against the product: every primer must be found on it, on the
+   expected strand (a mutagenic primer only after applying its own edit).
 
 Also write a `.gb` alongside each `.dna` as a format-independent fallback, and say
 plainly whether the files were ever opened in SnapGene itself. (SnapGene's
